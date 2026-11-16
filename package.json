@@ -1,0 +1,18 @@
+{
+  "name": "gth-options-pricer",
+  "version": "0.2.0",
+  "private": true,
+  "description": "Option fair value and value-over-time for extended-hours (GTH) sessions, in one HTML file",
+  "scripts": {
+    "build": "node build.js",
+    "test": "python3 test/ref.py test/ref.json && node test/engine.test.js",
+    "test:page": "node build.js && node test/shot.js && node test/e2e_dump.js && python3 test/e2e_check.py"
+  },
+  "dependencies": {
+    "@fontsource-variable/martian-mono": "^5",
+    "@fontsource-variable/schibsted-grotesk": "^5"
+  },
+  "devDependencies": {
+    "playwright": "^1.50.0"
+  }
+}
