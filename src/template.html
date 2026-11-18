@@ -1,0 +1,304 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>GTH Options Pricer</title>
+<style>
+/*FONTS*/
+:root {
+  /* layout: one dense column on a phone; contract and quote on the left, table and chart on the right when wide */
+  --bg: #ECEEEF;
+  --surface: #FAFAF8;
+  --field: #FFFFFF;
+  --ink: #161B20;
+  --muted: #5C6872;
+  --line: #D2D7DB;
+  --accent: #A85F00;        /* your price, the thing you selected */
+  --fair: #1B5CB8;          /* fair value */
+  --gain: #1B8A55;
+  --loss: #BF3F3C;
+  --gain-rgb: 27 138 85;
+  --loss-rgb: 191 63 60;
+  --heat-min: 0.10;
+  --heat-span: 0.60;
+  --ui: "Schibsted Grotesk Variable", "Schibsted Grotesk", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --num: "Martian Mono Variable", "Martian Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0D1114; --surface: #151A1F; --field: #0F1317; --ink: #E6EAED; --muted: #8C98A2; --line: #2A323A;
+    --accent: #F0A93B; --fair: #74ABFF; --gain: #3DBB80; --loss: #EC6A66;
+    --gain-rgb: 61 187 128; --loss-rgb: 236 106 102; --heat-min: 0.09; --heat-span: 0.44;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #0D1114; --surface: #151A1F; --field: #0F1317; --ink: #E6EAED; --muted: #8C98A2; --line: #2A323A;
+  --accent: #F0A93B; --fair: #74ABFF; --gain: #3DBB80; --loss: #EC6A66;
+  --gain-rgb: 61 187 128; --loss-rgb: 236 106 102; --heat-min: 0.09; --heat-span: 0.44;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; }
+body { background: var(--bg); color: var(--ink); font: 14px/1.4 var(--ui); -webkit-text-size-adjust: 100%; }
+.app { max-width: 1180px; margin: 0 auto; padding: 12px 12px 28px; display: grid; gap: 10px; grid-template-columns: minmax(0, 1fr); }
+.col { display: grid; gap: 10px; align-content: start; min-width: 0; }
+@media (min-width: 980px) {
+  .app { grid-template-columns: 392px minmax(0, 1fr); align-items: start; }
+  .top, .notice, footer { grid-column: 1 / -1; }
+}
+.num, input, select, output, table { font-variant-numeric: tabular-nums; }
+.num, output, td, th, .chips button, input.n { font-family: var(--num); font-stretch: 80%; letter-spacing: -0.01em; }
+
+.top { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+h1 { font-size: 16px; font-weight: 650; margin: 0; letter-spacing: -0.01em; }
+h2 { font-size: 12px; font-weight: 600; margin: 0; color: var(--muted); }
+.status { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.pill { font-size: 11.5px; padding: 3px 8px; border: 1px solid var(--line); border-radius: 999px; color: var(--muted); white-space: nowrap; }
+.pill.on { color: var(--ink); border-color: var(--ink); }
+.livebtn { font: inherit; font-size: 11.5px; display: inline-flex; align-items: center; gap: 6px; padding: 3px 9px; border-radius: 999px; border: 1px solid var(--line); background: var(--surface); color: var(--ink); cursor: pointer; white-space: nowrap; }
+.livebtn .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--muted); }
+.livebtn.ok .dot { background: var(--gain); }
+.livebtn.warn .dot { background: var(--accent); }
+.livebtn.bad .dot { background: var(--loss); }
+.livebtn.busy .dot { animation: pulse 1s ease-in-out infinite; }
+@keyframes pulse { 50% { opacity: 0.25; } }
+@media (prefers-reduced-motion: reduce) { .livebtn.busy .dot { animation: none; } }
+
+.notice { font-size: 12.5px; border: 1px solid var(--line); border-left: 3px solid var(--accent); background: var(--surface); border-radius: 5px; padding: 8px 10px; display: grid; gap: 4px; }
+.notice[hidden] { display: none; }
+.notice button { font: inherit; font-size: 12px; margin-left: 6px; }
+
+.card { background: var(--surface); border: 1px solid var(--line); border-radius: 6px; padding: 10px 12px 12px; min-width: 0; }
+.sechead { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; margin-bottom: 8px; flex-wrap: wrap; }
+.note { font-size: 11.5px; color: var(--muted); margin: 0; }
+.read { font-size: 12.5px; margin: 8px 0 0; }
+.read b, .note b { font-weight: 600; color: var(--ink); }
+.up { color: var(--gain); } .dn { color: var(--loss); } .acc { color: var(--accent); } .fairc { color: var(--fair); }
+
+.f { display: grid; gap: 3px; min-width: 0; }
+.f > span { font-size: 11px; color: var(--muted); }
+input, select, button { font-family: var(--ui); }
+input[type="text"], input:not([type]), select {
+  height: 38px; width: 100%; min-width: 0; padding: 0 9px; font-size: 16px; color: var(--ink);
+  background: var(--field); border: 1px solid var(--line); border-radius: 5px; appearance: none; -webkit-appearance: none;
+}
+select { background-image: linear-gradient(45deg, transparent 50%, var(--muted) 50%), linear-gradient(135deg, var(--muted) 50%, transparent 50%); background-position: calc(100% - 15px) 16px, calc(100% - 10px) 16px; background-size: 5px 5px; background-repeat: no-repeat; padding-right: 26px; }
+input.n { font-size: 16px; }
+input.typed { border-color: var(--accent); }
+:focus-visible { outline: 2px solid var(--fair); outline-offset: 1px; }
+button { color: var(--ink); }
+
+.pick { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 10px; }
+.seg { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; border: 1px solid var(--line); border-radius: 5px; overflow: hidden; background: var(--field); }
+.seg button { height: 36px; border: 0; background: transparent; font-size: 13.5px; cursor: pointer; padding: 0 8px; color: var(--muted); }
+.seg button + button { border-left: 1px solid var(--line); }
+.seg button[aria-pressed="true"] { background: var(--ink); color: var(--surface); font-weight: 600; }
+.seg.small button { height: 26px; font-size: 12px; }
+.stepper { display: grid; grid-template-columns: 38px 1fr 38px; }
+.stepper button { height: 38px; border: 1px solid var(--line); background: var(--field); font-size: 18px; cursor: pointer; }
+.stepper button:first-child { border-radius: 5px 0 0 5px; border-right: 0; }
+.stepper button:last-child { border-radius: 0 5px 5px 0; border-left: 0; }
+.stepper input { border-radius: 0; text-align: center; }
+
+.chainwrap { max-height: 214px; overflow: auto; border: 1px solid var(--line); border-radius: 5px; background: var(--field); }
+table { border-collapse: collapse; width: 100%; }
+#chain { font-size: 12px; }
+#chain th { position: sticky; top: 0; background: var(--surface); font-weight: 500; color: var(--muted); font-size: 10.5px; padding: 5px 5px; text-align: right; border-bottom: 1px solid var(--line); z-index: 1; font-family: var(--ui); font-stretch: 100%; letter-spacing: 0; }
+#chain td { padding: 6px 5px; text-align: right; border-bottom: 1px solid var(--line); white-space: nowrap; cursor: pointer; }
+#chain tr:last-child td { border-bottom: 0; }
+#chain td.k, #chain th.k { text-align: center; font-weight: 600; background: var(--surface); }
+#chain td.iv, #chain th.iv { color: var(--muted); }
+#chain tr.atm td.k { box-shadow: inset 2px 0 0 var(--muted); }
+#chain td.sel { background: rgba(168, 95, 0, 0.14); background: color-mix(in srgb, var(--accent) 16%, transparent); box-shadow: inset 0 0 0 1px var(--accent); }
+#chain td.dim { color: var(--muted); }
+
+.grid3 { display: grid; grid-template-columns: 1.25fr 1fr 1fr; gap: 8px; }
+.fairline { display: flex; align-items: baseline; gap: 10px; margin: 12px 0 2px; flex-wrap: wrap; }
+.fairline .big { font-family: var(--num); font-stretch: 80%; font-size: 24px; font-weight: 600; color: var(--fair); line-height: 1; }
+.fairline .cap { font-size: 12px; color: var(--muted); }
+.bar { position: relative; height: 34px; margin: 6px 0 0; }
+.bar .track { position: absolute; left: 0; right: 0; top: 13px; height: 8px; border-radius: 2px; background: var(--line); }
+.bar .tick { position: absolute; top: 7px; width: 0; height: 20px; }
+.bar .tick i { position: absolute; left: -1.5px; top: 0; width: 3px; height: 20px; border-radius: 1px; background: var(--muted); }
+.bar .tick.fair i { background: var(--fair); }
+.bar .tick.mid i { width: 1px; left: -0.5px; top: 4px; height: 12px; background: var(--muted); }
+.bar .tick.ref i { width: 9px; height: 9px; left: -4.5px; top: 5.5px; border-radius: 0; background: var(--surface); border: 1.5px solid var(--muted); transform: rotate(45deg); }
+.bar .tick.you i { width: 0; height: 0; left: -6px; top: 15px; background: none; border-left: 6px solid transparent; border-right: 6px solid transparent; border-bottom: 9px solid var(--accent); border-radius: 0; }
+.bar .tick.off { opacity: 0.45; }
+.ends { display: flex; justify-content: space-between; font-size: 11.5px; color: var(--muted); margin-top: 2px; }
+.ends b { color: var(--ink); font-family: var(--num); font-stretch: 80%; font-weight: 500; }
+.legend { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 12px; margin-top: 8px; }
+.legend span { white-space: nowrap; }
+.legend .sw { display: inline-block; width: 8px; height: 8px; margin-right: 5px; border-radius: 1px; background: var(--muted); vertical-align: 1px; }
+.legend .sw.fair { background: var(--fair); } .legend .sw.you { background: var(--accent); }
+.legend .sw.ref { background: transparent; border: 1.5px solid var(--muted); transform: rotate(45deg); width: 7px; height: 7px; }
+.legend b { font-family: var(--num); font-stretch: 80%; font-weight: 500; }
+
+.fillrow { display: grid; grid-template-columns: 1fr 96px; gap: 8px; align-items: end; }
+.fillrow .chips { grid-column: 1 / -1; }
+.chips { display: flex; gap: 5px; flex-wrap: wrap; }
+.chips button { height: 30px; padding: 0 9px; border: 1px solid var(--line); border-radius: 15px; background: var(--field); font-size: 11.5px; cursor: pointer; color: var(--ink); white-space: nowrap; }
+.chips button[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+.chips button:disabled { opacity: 0.4; cursor: default; }
+
+.slider { margin-top: 10px; }
+.sl-head { display: flex; align-items: center; gap: 8px; font-size: 12.5px; flex-wrap: wrap; }
+.sl-head label { color: var(--muted); font-size: 12px; }
+.sl-head output { font-size: 13px; font-weight: 500; }
+.sl-head input { width: 78px; height: 32px; font-size: 16px; text-align: right; }
+.link { border: 0; background: none; color: var(--fair); font-size: 12px; cursor: pointer; padding: 4px 2px; text-decoration: underline; }
+input[type="range"] { width: 100%; margin: 6px 0 2px; height: 28px; accent-color: var(--accent); background: transparent; }
+.slider .chips { margin-top: 2px; }
+
+.gridwrap { overflow-x: auto; margin-top: 10px; border-radius: 4px; }
+#grid { border-collapse: separate; border-spacing: 1px; font-size: 11px; width: 100%; }
+#grid th { font-weight: 500; color: var(--muted); font-size: 10px; padding: 2px 3px 4px; text-align: right; line-height: 1.2; white-space: nowrap; vertical-align: bottom; }
+#grid th b { display: block; color: var(--ink); font-weight: 500; }
+#grid th.p, #grid td.p { position: sticky; left: 0; background: var(--surface); text-align: right; padding-right: 5px; padding-left: 0; z-index: 1; }
+#grid td { height: 25px; padding: 0 3px; text-align: right; white-space: nowrap; border-radius: 2px; min-width: 36px; }
+#grid td.p { font-weight: 500; min-width: 48px; }
+#grid tr.now td.p { color: var(--accent); font-weight: 650; }
+#grid tr.now td:not(.p) { box-shadow: inset 0 1px 0 var(--accent), inset 0 -1px 0 var(--accent); }
+#grid tr.tgt td.p { color: var(--gain); } #grid tr.stp td.p { color: var(--loss); }
+#grid td.p small { font-family: var(--ui); font-stretch: 100%; font-size: 9px; font-weight: 500; margin-right: 3px; opacity: 0.9; letter-spacing: 0; }
+#grid tr.strike td.p { text-decoration: underline; text-decoration-color: var(--muted); text-underline-offset: 3px; }
+
+canvas { display: block; width: 100%; height: 230px; touch-action: pan-y; }
+.clegend { display: flex; flex-wrap: wrap; gap: 4px 16px; font-size: 12px; color: var(--muted); margin-top: 6px; }
+.clegend span { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+.clegend i { width: 14px; height: 2.5px; border-radius: 1px; display: inline-block; }
+.clegend output { color: var(--ink); font-size: 12px; }
+details.more summary { cursor: pointer; font-size: 13px; font-weight: 600; list-style-position: inside; }
+.more .rows { display: grid; gap: 10px; margin-top: 10px; }
+.more .two { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.check { display: flex; gap: 8px; align-items: flex-start; font-size: 12.5px; }
+.check input { width: 18px; height: 18px; margin: 1px 0 0; accent-color: var(--accent); flex: none; }
+.method { font-size: 12px; color: var(--muted); display: grid; gap: 6px; margin-top: 4px; max-width: 68ch; }
+.method p { margin: 0; }
+footer { font-size: 11px; color: var(--muted); padding: 2px 2px 0; max-width: 80ch; }
+.empty { font-size: 13px; color: var(--muted); padding: 14px 4px; }
+[hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<div class="app">
+  <header class="top">
+    <h1>GTH options pricer</h1>
+    <div class="status">
+      <span id="sess" class="pill"></span>
+      <button id="live" class="livebtn" type="button"><span class="dot"></span><span id="liveTxt">Starting</span></button>
+    </div>
+  </header>
+  <div id="notice" class="notice" hidden></div>
+
+  <div class="col">
+    <section class="card pick" aria-label="Contract">
+      <label class="f"><span>Ticker</span><select id="tk"></select></label>
+      <div class="f"><span>Side</span><div class="seg" id="cp" role="group" aria-label="Call or put"><button type="button" data-v="1">Call</button><button type="button" data-v="-1">Put</button></div></div>
+      <label class="f" id="tkNewBox" hidden style="grid-column:1 / -1"><span>Any US stock or ETF with options. Type the ticker and press enter.</span><input id="tkNew" autocapitalize="characters" autocomplete="off" spellcheck="false" maxlength="6" placeholder="e.g. COIN"></label>
+      <label class="f"><span>Expiration</span><select id="exp"></select></label>
+      <div class="f"><span>Strike</span><div class="stepper"><button type="button" id="kDn" aria-label="Next lower strike">&minus;</button><input id="k" class="n" inputmode="decimal" autocomplete="off" aria-label="Strike"><button type="button" id="kUp" aria-label="Next higher strike">+</button></div></div>
+    </section>
+
+    <section class="card" id="chainCard">
+      <div class="sechead"><h2>Chain</h2><span id="chainNote" class="note"></span></div>
+      <div class="chainwrap"><table id="chain"></table></div>
+    </section>
+
+    <section class="card">
+      <div class="sechead"><h2>Quote and fair value</h2><button id="untype" type="button" class="link" hidden>back to live values</button></div>
+      <div class="grid3">
+        <label class="f"><span id="undLab">Underlying</span><input id="und" class="n" inputmode="decimal" autocomplete="off"></label>
+        <label class="f"><span>Bid</span><input id="bid" class="n" inputmode="decimal" autocomplete="off"></label>
+        <label class="f"><span>Ask</span><input id="ask" class="n" inputmode="decimal" autocomplete="off"></label>
+      </div>
+      <p id="undNote" class="note" style="margin-top:6px"></p>
+      <div class="fairline"><span class="big" id="fairBig"></span><span class="cap" id="fairCap"></span></div>
+      <div id="barBox">
+        <div class="bar" id="bar"></div>
+        <div class="ends"><span id="endL"></span><span id="endR"></span></div>
+      </div>
+      <div class="legend" id="legend"></div>
+      <p id="refNote" class="note" style="margin-top:8px"></p>
+    </section>
+
+    <section class="card">
+      <div class="sechead"><h2>Your fill</h2></div>
+      <div class="fillrow">
+        <label class="f"><span>Price paid</span><input id="entry" class="n" inputmode="decimal" autocomplete="off"></label>
+        <label class="f"><span>Contracts</span><input id="qty" class="n" inputmode="numeric" autocomplete="off"></label>
+        <div class="chips" id="entryChips" role="group" aria-label="Set price paid">
+          <button type="button" data-v="bid">Bid</button><button type="button" data-v="fair">Fair</button><button type="button" data-v="mid">Mid</button><button type="button" data-v="ask">Ask</button>
+        </div>
+      </div>
+      <p id="fillNote" class="read"></p>
+    </section>
+  </div>
+
+  <div class="col">
+    <section class="card">
+      <div class="sechead"><h2>Value over time</h2>
+        <div class="seg small" id="units" role="group" aria-label="Table shows"><button type="button" data-v="pl">P/L $</button><button type="button" data-v="pct">P/L %</button><button type="button" data-v="px">Price</button></div>
+      </div>
+      <div class="slider" style="margin-top:0">
+        <div class="sl-head"><label for="ivNum">Implied volatility</label><input id="ivNum" class="n" inputmode="decimal" autocomplete="off" aria-label="Implied volatility percent"><span>%</span><span id="ivSrc" class="note"></span><button id="ivReset" type="button" class="link" hidden>reset</button></div>
+        <input type="range" id="iv" min="-100" max="100" step="1" value="0" aria-label="Implied volatility slider">
+        <div class="chips" id="ivChips" role="group" aria-label="Set implied volatility"></div>
+      </div>
+      <div class="slider">
+        <div class="sl-head"><label for="range">Price range</label><output id="rangeOut"></output></div>
+        <input type="range" id="range" min="-100" max="100" step="1" value="0">
+      </div>
+      <div class="gridwrap" id="gridwrap"><table id="grid"></table></div>
+      <p id="gridNote" class="note" style="margin-top:8px"></p>
+    </section>
+
+    <section class="card">
+      <div class="sechead"><h2>Profit and loss by price</h2><span id="chartRead" class="note"></span></div>
+      <canvas id="cv" aria-label="Profit and loss by underlying price, now, at the chosen time and at expiration"></canvas>
+      <div class="clegend"><span><i style="background:var(--fair)"></i>now</span><span><i style="background:var(--accent)"></i><output id="whenOut"></output></span><span><i style="background:var(--ink)"></i>expiration</span></div>
+      <div class="slider" style="margin-top:4px">
+        <div class="sl-head"><label for="when">Move the middle line in time</label></div>
+        <input type="range" id="when" min="0" max="1000" step="1" value="400">
+      </div>
+      <p id="rr" class="read" hidden></p>
+    </section>
+
+    <details class="card more" id="more">
+      <summary>Levels and settings</summary>
+      <div class="rows">
+        <div class="two">
+          <label class="f"><span id="tgtLab">Target price</span><input id="tgt" class="n" inputmode="decimal" autocomplete="off" placeholder="optional"></label>
+          <label class="f"><span id="stpLab">Stop price</span><input id="stp" class="n" inputmode="decimal" autocomplete="off" placeholder="optional"></label>
+        </div>
+        <div class="f" id="axisBox" hidden><span>Price axis</span><div class="seg small" id="axis" role="group"><button type="button" data-v="cash"></button><button type="button" data-v="fut"></button></div></div>
+        <label class="check"><input type="checkbox" id="exitBid"><span>Value exits at the bid. <span id="exitNote" class="note"></span></span></label>
+        <div class="f"><span>Time decay follows</span><div class="seg small" id="clock" role="group"><button type="button" data-v="market">Market hours</button><button type="button" data-v="calendar">Calendar time</button></div></div>
+        <div class="two">
+          <label class="f"><span>Interest rate %</span><input id="rate" class="n" inputmode="decimal" autocomplete="off"></label>
+          <label class="f" id="yldBox"><span>Dividend yield %</span><input id="yld" class="n" inputmode="decimal" autocomplete="off"></label>
+        </div>
+        <p id="divNote" class="note"></p>
+        <div class="method">
+          <p><b>Fair value</b> prices the contract at the volatility its call and put agree on, leaning on whichever side has the tighter quote. The forward comes from put-call parity when those quotes are tight and from the price feed when they are wide.</p>
+          <p><b>Market-hours decay</b> spreads time value over the hours when prices actually move. The weights are measured from ES futures 30-minute bars, about 108 sessions to 16 Nov 2026: overnight and weekends are roughly 40% of a week, and the first half hour after the open counts like three ordinary hours. Calendar time is what OptionStrat uses.</p>
+          <p><b>Close reference</b> takes the last trade in the final 15 minutes of the previous regular session and carries that volatility forward on the same clock.</p>
+          <p>Black-Scholes on the forward, with cash dividends taken out on their ex-dates. Stock and ETF options are floored at exercise value; index options are European. Volatility is held flat across the table, so move the slider to stress it. Model values are estimates and not quotes.</p>
+        </div>
+      </div>
+    </details>
+  </div>
+
+  <footer id="foot"></footer>
+</div>
+<script>
+/*ENGINE*/
+</script>
+<script>
+/*APP*/
+</script>
+</body>
+</html>
