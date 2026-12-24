@@ -5,7 +5,7 @@ const E = require('../src/engine.js');
 const NOW = E.etMs(2026, 11, 16, 8 * 60 + 23) + 40000;
 const mock = fs.readFileSync(path.join(__dirname, 'mock.js'), 'utf8').replace('__NOW__', String(NOW)).replace('__OPTS__', '{}');
 (async () => {
-  const browser = await chromium.launch({ args: ['--no-sandbox'] });
+  const browser = await chromium.launch({ executablePath: process.env.CHROME || undefined, args: ['--no-sandbox'] });
   const out = [];
   async function run(tk, expDn, cp, clock, extra) {
     const ctx = await browser.newContext({ viewport: { width: 1280, height: 900 } }), page = await ctx.newPage();

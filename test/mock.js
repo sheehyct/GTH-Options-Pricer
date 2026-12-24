@@ -85,6 +85,17 @@
     });
     return { data: data, as_of: new Date().toISOString(), source: ['schwab'], stale: false, warnings: [] };
   }
+  function vixDates() { var e = E(); return [[2026,11,18],[2026,11,25],[2026,12,2],[2026,12,16],[2027,1,20],[2027,2,17]].map(function (d) { return { dn: e.dnOf(d[0], d[1], d[2]), iso: d[0] + '-' + ('0' + d[1]).slice(-2) + '-' + ('0' + d[2]).slice(-2) }; }); }
+  function mdExps() { return { data: { symbol: 'VIX', expirations: vixDates().map(function (d) { return { expiration: d.iso }; }) } }; }
+  function mdChain(input) {
+    if (OPTS.realVix) return OPTS.realVix;
+    var d = vixDates().filter(function (x) { return x.iso === input.start; })[0], calls = [], puts = [];
+    for (var k = 10; k <= 40; k += k < 20 ? 0.5 : 1) [1, -1].forEach(function (cp) {
+      var v = theo('VIX', d.dn, cp, k, NOW, TRUE.VIX, 1), h = Math.max(0.01, v * 0.06);
+      (cp > 0 ? calls : puts).push({ strike: k, bid: Math.max(0, +(v - h).toFixed(2)), ask: +(v + h).toFixed(2) });
+    });
+    return { data: { symbol: 'VIX', underlying_price: 20.62, expirations: [{ expiration: d.iso, calls: calls, puts: puts }] } };
+  }
   function divs(input) {
     var sym = input.symbols[0];
     if (sym === 'NASDAQ:MSFT') return { count: 1, success: true, data: [{ symbol: sym, dividend_amount_recent: 0.91, dividend_amount_upcoming: 0.98, dividend_ex_date_recent: '2026-08-20', dividend_ex_date_upcoming: '2026-11-19' }] };
@@ -99,7 +110,7 @@
           if (OPTS.failMD && server === 'market-data') return rej({ code: 'needs_reauth', message: 'token expired', server: server });
           if (OPTS.failTV && server === 'Tradingview') return rej({ code: 'server_unavailable', message: 'timeout', server: server });
           if (tool === 'mcp-tv-search-symbols') return res({ content: [], payload: { success: true, data: { count: 2, symbols: [{ symbol: 'IDX:' + input.query, exchange: 'IDX', type: 'stock' }, { symbol: 'NASDAQ:' + input.query, exchange: 'NASDAQ', type: 'stock' }] } } });
-          var p = tool === 'market_snapshot' ? snap(input) : tool === 'mcp-tv-get-ohlcv' ? bars(input) : tool === 'mcp-tv-get-dividends-calendar' ? divs(input) : batch(input);
+          var p = tool === 'option_expirations' ? mdExps() : tool === 'option_chain' ? mdChain(input) : tool === 'market_snapshot' ? snap(input) : tool === 'mcp-tv-get-ohlcv' ? bars(input) : tool === 'mcp-tv-get-dividends-calendar' ? divs(input) : batch(input);
           res(OPTS.asText ? { content: [{ type: 'text', text: JSON.stringify(p) }] } : { content: [], payload: p });
         }, 25);
       });

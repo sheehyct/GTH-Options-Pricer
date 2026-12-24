@@ -2,6 +2,7 @@
   'use strict';
   var E = window.GTHEngine, P = E.PRODUCTS, MIN = E.MIN;
   var MD = 'market-data', TV = 'Tradingview';
+  function quoteSrc(p) { return p.chain === 'md' ? MD : TV; }   // which connector the option quotes come from
   var TEST = window.__GTH_TEST__ || {};
   var BOOT = Date.now();
   function nowMs() { return TEST.now ? TEST.now + (Date.now() - BOOT) : Date.now(); }
@@ -147,7 +148,7 @@
   var COLS = ['bid', 'ask', 'close', 'change_abs'];
   function refSyms(p) {
     var s = ['TVC:US03MY'];
-    if (p.cls === 'index') { s.push(p.tv); if (p.fut) s.push(p.fut); if (p.key === 'VIX') s.push('CBOE:VIX'); }
+    if (p.cls === 'index') { s.push(p.tv); if (p.fut) s.push(p.fut); }
     return s;
   }
   function absorbRefs(p, data) {
@@ -158,7 +159,6 @@
     if (c && c.close > 0) { S.info.cash = c.close * p.tvMult; S.info.at = nowMs(); }
     var f = p.fut && data[p.fut];
     if (f && f.close > 0) { S.info.fut = f.close; S.info.futPrev = f.close - (f.change_abs || 0); }
-    if (data['CBOE:VIX'] && data['CBOE:VIX'].close > 0) S.info.vixSpot = data['CBOE:VIX'].close;
   }
   // Stock and ETF price: market-data (Schwab, extended hours included); TradingView as a fallback.
   var DENIED = { needs_reauth: 1, server_not_connected: 1, server_not_found: 1, selection_required: 1, not_in_manifest: 1, approval_required: 1, consent_required: 1, blocked_by_policy: 1, not_granted: 1 };
@@ -185,15 +185,6 @@
       });
     });
   }
-  function frontVixDn(now) {
-    var t = E.et(now);
-    for (var k = 0; k < 3; k++) {
-      var y = t.y + Math.floor((t.m + k) / 12), m = (t.m + k) % 12 + 1;       // month after (this month + k)
-      var dn = E.dnOf(y, m, E.nthDow(y, m, 5, 3)) - 30;
-      if (E.expiryMs(P.VIX, dn) > now) return dn;
-    }
-    return null;
-  }
   // Best read of the underlying from the price feed, with a relative uncertainty.
   function liveSpot(now, p, r, q) {
     var I = S.info || {};
@@ -205,10 +196,6 @@
       return { S: I.last, sigma: (I.fallback ? 0.0006 : 0.0003) + drift + (I.delayed ? 0.003 : 0), src: I.src, at: I.lastAt, age: age, fresh: !I.delayed && (!open || age < 90), delayed: !!I.delayed };
     }
     if (!(I.cash > 0)) return null;
-    if (p.key === 'VIX') {
-      var front = frontVixDn(now);
-      return { S: I.cash, sigma: S.expDn === front ? 0.004 : (S.expDn < front ? 0.03 : 0.08), src: 'front VIX future', fresh: true };
-    }
     if (E.isRTH(now)) return { S: I.cash, sigma: 0.0001, src: 'cash index', fresh: true };
     var et = E.et(now), settling = E.isTrading(et.dn) && et.min >= E.closeMin(et.dn) && et.min < 1080;
     if (I.fut > 0 && I.futPrev > 0 && !settling) {
@@ -221,7 +208,7 @@
   function spotGuess() {
     if (S.typed.und != null) return S.typed.und;
     var p = P[S.tk], sp = liveSpot(nowMs(), p, rate(), p.q / 100);
-    return sp ? sp.S : null;
+    return sp ? sp.S : (S.info.implied || null);
   }
 
   // Outside the option sessions the last posted bid and ask are stale against a moving
@@ -272,11 +259,51 @@
       else fallbackExpiries();
     });
   }
+  // VIX comes whole from market-data (Schwab): weeklies trade under VIXW and monthlies under VIX, and
+  // the chain is looked up by date so the root never has to be guessed. The forward is read off
+  // put-call parity, because spot VIX is not what the options are priced on.
+  function mdExpiries(seq) {
+    var p = P[S.tk], now = nowMs();
+    return call(MD, 'option_expirations', { symbol: p.key }).then(function (pl) {
+      var rows = pl && pl.data && pl.data.expirations;
+      if (!rows) throw toolFail(MD, pl && pl.data && pl.data.error);
+      if (seq !== S.seq) return;
+      var list = uniq(rows.map(function (x) { return E.isoDn(x.expiration); })).filter(function (dn) { return dn && E.expiryMs(p, dn) > now + 5 * MIN; }).sort(asc);
+      if (!list.length) throw toolFail(MD, 'no expirations for ' + p.key);
+      S.exps = list; S.expsVerified = true;
+      if (list.indexOf(S.expDn) < 0) S.expDn = list[0];
+    });
+  }
+  function dnIso(dn) { var d = E.ymd(dn); return d.y + '-' + (d.m < 10 ? '0' : '') + d.m + '-' + (d.d < 10 ? '0' : '') + d.d; }
+  function mdChain(seq, keepK, restrip) {
+    var p = P[S.tk], day = dnIso(S.expDn);
+    return call(MD, 'option_chain', { symbol: p.key, start: day, end: day, strike_count: 50, max_expirations: 1 }).then(function (pl) {
+      var d = pl && pl.data, x = d && d.expirations && d.expirations[0];
+      if (!x) throw toolFail(MD, (d && d.error) || 'no ' + p.key + ' chain for ' + day);
+      if (seq !== S.seq) return;
+      var q = {}, ks = {}, best = null;
+      [[x.calls, 1], [x.puts, -1]].forEach(function (side) {
+        (side[0] || []).forEach(function (o) { if (o.strike > 0) { ks[o.strike] = 1; q[o.strike + '|' + side[1]] = { bid: o.bid > 0 ? o.bid : null, ask: o.ask > 0 ? o.ask : null }; } });
+      });
+      S.q = q; S.strikes = Object.keys(ks).map(Number).sort(asc);
+      S.strikes.forEach(function (k) {
+        var c = q[k + '|1'], u = q[k + '|-1'];
+        if (!two(c) || !two(u)) return;
+        var gap = (c.bid + c.ask - u.bid - u.ask) / 2;
+        if (!best || Math.abs(gap) < best.d) best = { d: Math.abs(gap), F: k + gap };
+      });
+      S.info = { vixSpot: d.underlying_price > 0 ? d.underlying_price : null, implied: best ? best.F : d.underlying_price, at: nowMs() };
+      if (restrip || !S.strip.length) setStrip(S.info.implied);
+      if (!(keepK && S.strikes.indexOf(S.K) >= 0)) S.K = nearest(S.strikes, S.info.implied);
+      S.live.at = nowMs();
+    });
+  }
   function nearest(list, x) { var b = null; list.forEach(function (k) { if (b === null || Math.abs(k - x) < Math.abs(b - x)) b = k; }); return b; }
   function setStrip(guess) {
     S.strip = S.strikes.slice().sort(function (a, b) { return Math.abs(a - guess) - Math.abs(b - guess); }).slice(0, 13).sort(asc);
   }
   function loadStrikes(seq, keepK, center) {
+    if (P[S.tk].chain === 'md') return mdChain(seq, keepK, true);
     var p = P[S.tk], guess = spotGuess(), refs = refSyms(p), map = {}, syms = refs.slice();
     var cands = E.strikeCandidates(p, guess, center || guess, 50 - refs.length);
     cands.forEach(function (k) { var s = E.opra(p, S.expDn, 1, k); syms.push(s); map[s] = k; });
@@ -294,6 +321,7 @@
     });
   }
   function pullQuotes(seq) {
+    if (P[S.tk].chain === 'md') return mdChain(seq, true, false);
     var p = P[S.tk], syms = refSyms(p), map = {}, ks = S.strip.slice();
     if (S.K > 0 && ks.indexOf(S.K) < 0) ks.push(S.K);
     ks.forEach(function (k) { [1, -1].forEach(function (cp) { var s = E.opra(p, S.expDn, cp, k); syms.push(s); map[s] = [k, cp]; }); });
@@ -338,10 +366,14 @@
     render();
   }
   function loadTicker() {
-    var seq = ++S.seq, p = P[S.tk], keep = S.example && !!S.live.mcp;
+    var seq = ++S.seq, p = P[S.tk], keep = S.example && !!S.live.mcp && S.tk === 'SPY';   // the example is a SPY contract
     if (!keep) resetContract(true);
     if (!S.live.mcp) { offline(); return Promise.resolve(); }
     S.loading = 'Loading ' + S.tk; render();
+    if (p.chain === 'md') {
+      return mdExpiries(seq).then(function () { if (seq === S.seq) return mdChain(seq, false, true); }).catch(noop)
+        .then(function () { if (seq !== S.seq) return; S.loading = null; render(); });
+    }
     var first = p.cls === 'index'
       ? tvBatch(refSyms(p), COLS).then(function (pl) { if (seq === S.seq) absorbRefs(p, pl.data); })
       : pullStock(p, seq, true);
@@ -375,6 +407,7 @@
     var p = P[S.tk], seq = S.seq;
     if (!S.live.mcp || S.expDn == null || !S.strikes.length) { setStrike(k); return; }
     if (S.strikes.indexOf(k) >= 0) { setStrike(k); return; }
+    if (p.chain === 'md') { S.toast = 'No ' + und(k) + ' strike on this expiration.'; render(); return; }
     tvBatch([E.opra(p, S.expDn, 1, k), E.opra(p, S.expDn, -1, k)], COLS).then(function (pl) {
       if (seq !== S.seq) return;
       var c = pl.data[E.opra(p, S.expDn, 1, k)], pu = pl.data[E.opra(p, S.expDn, -1, k)];
@@ -391,7 +424,7 @@
     if (i < 0) { var n = nearest(S.strikes, S.K || g); i = S.strikes.indexOf(n); j = i; }
     else j = i + dir;
     if (j >= 0 && j < S.strikes.length) { setStrike(S.strikes[j]); return; }
-    if (!S.live.mcp || S.expDn == null) return;
+    if (!S.live.mcp || S.expDn == null || p.chain === 'md') return;
     var seq = S.seq, edge = S.strikes[i], count = S.strikes.length;
     loadStrikes(seq, true, edge + dir * E.fineStep(p, g) * 10).catch(noop).then(function () {
       if (seq !== S.seq) return;
@@ -582,7 +615,7 @@
     M.axisFut = !!onFut;
     M.toAxis = function (x) { return onFut ? fut + (x - S0) / p.futMult : x; };
     M.fromAxis = function (x) { return onFut ? S0 + (x - fut) * p.futMult : x; };
-    M.axisName = onFut ? p.futName : (p.key === 'VIX' ? 'VIX fut' : p.key);
+    M.axisName = onFut ? p.futName : (p.key === 'VIX' ? 'VIX fwd' : p.key);
 
     var rb = S.rangeBase;
     if (!(rb > 0)) { rb = Math.min(0.6, Math.max(0.004, 1.25 * base * sqT)); if (used !== 'default' && !S.loading) S.rangeBase = rb; }
@@ -666,7 +699,7 @@
     var errs = Object.keys(L.err);
     if (!L.mcp) { txt = L.state === 'init' ? 'Connecting' : 'No live data'; if (L.state === 'init') cls += ' busy'; }
     else if (S.loading || S.refreshing) { txt = 'Updating'; cls += ' ok busy'; }
-    else if (errs.indexOf(TV) >= 0) { txt = 'Retry'; cls += ' bad'; }
+    else if (errs.indexOf(quoteSrc(P[S.tk])) >= 0) { txt = 'Retry'; cls += ' bad'; }
     else if (L.at) {
       var age = Math.max(0, Math.round((nowMs() - L.at) / 1000));
       txt = 'Live' + DOT + (age < 90 ? age + 's ago' : Math.round(age / 60) + 'm ago');
@@ -678,7 +711,7 @@
     var lines = [], L = S.live, p = P[S.tk];
     if (S.toast) lines.push(esc(S.toast));
     Object.keys(L.err).forEach(function (srv) {
-      if (srv === MD && p.cls === 'index') return;
+      if (p.cls === 'index' && srv !== quoteSrc(p)) return;
       var extra = srv === MD && S.info && S.info.fallback ? ' Using the Tradingview price for ' + p.key + ' meanwhile.' : '';
       lines.push(esc(errText(srv, L.err[srv]) + extra) + ' <button type="button" class="link" data-retry="1">Retry</button>');
     });
@@ -730,7 +763,7 @@
 
   function paintQuote() {
     var p = P[S.tk], sel = M.ok ? M.sel : {}, any = S.typed.und != null || S.typed.bid != null || S.typed.ask != null;
-    $('undLab').textContent = p.key === 'VIX' ? 'VIX future' : p.key + ' price';
+    $('undLab').textContent = p.key === 'VIX' ? 'VIX forward' : p.key + ' price';
     $('untype').hidden = !any || !S.live.mcp;
     $('und').classList.toggle('typed', S.typed.und != null);
     $('bid').classList.toggle('typed', S.typed.bid != null);
@@ -822,7 +855,7 @@
       if (Math.abs(over) >= 0.005) {
         var mv = Math.abs(M.delta) > 0.02 ? Math.abs(over / M.delta) : null;
         parts.push('<b class="num ' + (over > 0 ? 'dn' : 'up') + '">' + px(Math.abs(over)) + '</b> ' + (over > 0 ? 'over' : 'under') + ' fair' +
-          (mv !== null && over > 0 ? ', the first <b class="num">' + und(mv) + '</b> of ' + (p.key === 'VIX' ? 'the future' : p.key) + ' movement' : ''));
+          (mv !== null && over > 0 ? ', the first <b class="num">' + und(mv) + '</b> of ' + (p.key === 'VIX' ? 'the forward' : p.key) + ' movement' : ''));
       } else parts.push('at fair value');
     }
     parts.push('breaks even at <b class="num">' + und(M.toAxis(M.beExp)) + '</b> at expiration');
@@ -1024,7 +1057,7 @@
     M = compute();
     sessText(p, now);
     paintLive(); paintNotice(); paintPick(now); paintChain(); paintQuote(); paintFill(); paintScen(); paintGrid(); paintChart(); paintMore();
-    $('foot').textContent = 'Option quotes from Tradingview. Stock and ETF prices from market-data (Schwab), extended hours included. All times Eastern.';
+    $('foot').textContent = (p.chain === 'md' ? 'VIX quotes from market-data (Schwab), priced on the forward the options imply for this expiration. All times Eastern.' : 'Option quotes from Tradingview. Stock and ETF prices from market-data (Schwab), extended hours included. All times Eastern.');
   }
   function layout() {
     S.gridW = $('gridwrap').clientWidth || 340;
@@ -1161,7 +1194,7 @@
   initLive();
   setInterval(function () {
     if (document.hidden) return;
-    if (S.live.mcp && !S.loading && !S.refreshing && !S.live.err[TV] && S.live.at && nowMs() - S.live.at >= 29000) refresh();
+    if (S.live.mcp && !S.loading && !S.refreshing && !S.live.err[quoteSrc(P[S.tk])] && S.live.at && nowMs() - S.live.at >= 29000) refresh();
     else paintLive();
   }, 5000);
   setInterval(function () { if (!document.hidden && !S.live.mcp) render(); }, 60000);

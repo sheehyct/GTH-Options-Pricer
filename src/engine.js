@@ -257,7 +257,7 @@
   var PRODUCTS = {
     SPX: { cls: 'index', root: 'SPXW', euro: true, style: 'pm', q: 1.1, tv: 'CBOE:XSP', tvMult: 10, fut: 'CME_MINI:ES1!', futName: 'ES', futMult: 1, name: 'S&P 500 index' },
     XSP: { cls: 'index', root: 'XSP', euro: true, style: 'pm', q: 1.1, tv: 'CBOE:XSP', tvMult: 1, fut: 'CME_MINI:ES1!', futName: 'ES', futMult: 0.1, name: 'Mini-SPX index' },
-    VIX: { cls: 'index', root: 'VIX', euro: true, style: 'vix', q: 0, tv: 'CBOE:VX1!', tvMult: 1, name: 'VIX (priced off the VIX future)' },
+    VIX: { cls: 'index', root: 'VIX', euro: true, style: 'vix', q: 0, chain: 'md', name: 'VIX (priced off the forward its options imply)' },
     RUT: { cls: 'index', root: 'RUTW', euro: true, style: 'pm', q: 1.2, tv: 'TVC:RUT', tvMult: 1, fut: 'CME_MINI:RTY1!', futName: 'RTY', futMult: 1, name: 'Russell 2000 index' },
     SPY: { cls: 'etf', q: 1.01, tv: 'AMEX:SPY' }, QQQ: { cls: 'etf', q: 0.45, tv: 'NASDAQ:QQQ' },
     IWM: { cls: 'etf', q: 0.98, tv: 'AMEX:IWM' }, GLD: { cls: 'etf', q: 0, tv: 'AMEX:GLD' },
