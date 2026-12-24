@@ -22,7 +22,7 @@ const info = page => page.evaluate(() => {
     cols: M.cols.length, rows: M.rows.length, example: S.example, err: S.live.err, calls: window.__calls.length };
 });
 (async () => {
-  const browser = await chromium.launch({ args: ['--no-sandbox'] });
+  const browser = await chromium.launch({ executablePath: process.env.CHROME || undefined, args: ['--no-sandbox'] });
   fs.mkdirSync(path.join(__dirname, 'shots'), { recursive: true });
   const phone = { width: 390, height: 844 }, out = f => path.join(__dirname, 'shots', f);
   const which = process.argv[2] || 'all';
@@ -43,6 +43,8 @@ const info = page => page.evaluate(() => {
   await scenario('mu-phone', {}, phone, 'dark', async page => { await pick(page, 'MU'); await page.waitForTimeout(500); });
   await scenario('spx-desktop', {}, { width: 1280, height: 900 }, 'light', async page => { await pick(page, 'SPX'); await page.click('#cp button[data-v="-1"]'); await page.waitForTimeout(500); await page.click('#more summary'); await page.fill('#tgt', '7480'); await page.press('#tgt', 'Enter'); await page.fill('#stp', '7535'); await page.press('#stp', 'Enter'); await page.waitForTimeout(300); });
   await scenario('vix', {}, phone, 'light', async page => { await pick(page, 'VIX'); await page.waitForTimeout(400); }, false);
+  await scenario('vix-tv-down', { failTV: true }, phone, 'light', async page => { await pick(page, 'VIX'); await page.selectOption('#exp', String(E.dnOf(2026, 11, 25))); await settle(page); await page.waitForTimeout(400); });
+  await scenario('md-tv-down', { failTV: true, failMD: true }, phone, 'light', async page => { await pick(page, 'VIX'); await page.waitForTimeout(400); });
   await scenario('rut-xsp', {}, phone, 'light', async page => { await pick(page, 'RUT'); console.log('  RUT', JSON.stringify(await info(page))); await pick(page, 'XSP'); }, false);
   await scenario('aapl-itm', { oneSided: true }, phone, 'light', async page => { await pick(page, 'AAPL'); await page.fill('#k', '350'); await page.press('#k', 'Enter'); await settle(page); await page.waitForTimeout(400); }, false);
   await scenario('md-down', { failMD: true }, phone, 'light', null, false);

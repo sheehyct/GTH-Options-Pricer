@@ -22,7 +22,7 @@ Fair value and value-over-time for single calls and puts, built for the extended
 ## Data
 
 The page has no data source of its own. Published as a Claude artifact it reads two
-connectors: `Tradingview` for option quotes and `market-data` for stock and ETF prices.
+connectors: `Tradingview` for option quotes and `market-data` for stock and ETF prices and the VIX chain.
 Opened anywhere else (`dist/index.html` in a browser) it works from typed inputs:
 underlying price, bid and ask.
 
@@ -34,7 +34,7 @@ the credentials. That is not built.
 Black-Scholes on the forward. The forward blends put-call parity with the price feed,
 weighting each by how tightly it pins the price. Cash dividends come out on their ex-dates.
 Stock and ETF options are floored at exercise value; index options are European. VIX options
-are priced off the VIX future. Volatility is flat across the table.
+are priced off the forward implied by their own calls and puts, not spot VIX. Volatility is flat across the table.
 
 Model values are estimates, not quotes, and nothing here is trading advice.
 
